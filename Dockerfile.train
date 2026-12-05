@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+COPY requirements.runtime.txt ./
+RUN python -m pip install --no-cache-dir --timeout 120 -r requirements.runtime.txt
+COPY src/ ./src/
+CMD ["python", "-m", "src.train"]
