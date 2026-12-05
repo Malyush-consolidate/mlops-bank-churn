@@ -42,3 +42,25 @@ python scripts/seed_s3.py
 ## Воспроизводимый Pipeline
 
 После настройки S3 откройте `notebooks/02_pipeline.ipynb`, выберите ядро `.venv` и выполните Run All. Ноутбук самостоятельно читает S3, обучает Pipeline только на train, оценивает test и записывает `artifacts/model.pkl` через pickle. После загрузки сравниваются предсказания и вероятности на всей тестовой выборке без повторного обучения. Артефакт исключён из Git; загружайте только доверенные файлы и используйте совместимые версии зависимостей.
+
+## Docker Batch
+
+После первоначальной настройки MinIO и наполнения S3 (см. выше) подключите существующий контейнер MinIO к выделенной Docker-сети. Эти команды выполняются один раз:
+
+```powershell
+docker network create mlops-s3-network
+docker network connect mlops-s3-network mlops-minio
+```
+
+Если сеть или подключение уже существуют, повторять соответствующую команду не нужно. Контейнеры общаются по адресу `http://mlops-minio:9000`, а локальные ноутбуки — по `http://localhost:9100`. Для внешнего S3 задайте `S3_DOCKER_ENDPOINT_URL` в `.env` (пустое значение для AWS S3), создайте указанную Docker-сеть; MinIO в этом случае не требуется. При использовании временных AWS credentials необходима также передача session token в окружение контейнера.
+
+`requirements.runtime.txt` содержит зафиксированные версии основных библиотек обучения и совместимых зависимостей. При обновлении окружения его можно пересоздать командой `python scripts/lock_runtime.py` из активного `.venv`; файл следует коммитить. Ноутбуки можно установить с теми же версиями: `python -m pip install -r requirements.runtime.txt -r requirements.txt`.
+
+```powershell
+docker compose up --build train
+docker compose ps -a
+docker compose logs train
+docker compose run --rm --no-deps --entrypoint ls train -lh /artifacts/model.pkl
+```
+
+Сервис `train` выполняет `python -m src.train`: читает CSV непосредственно из S3, делит данные 80/20 со stratify, обучает Pipeline на train, печатает метрики test и сохраняет модель в named volume `model-artifacts`. Ожидается завершение `Exited (0)`. Ошибка чтения, обучения или сохранения приводит к ненулевому коду выхода. Файл модели в volume не равен локальному файлу `artifacts/model.pkl` из ноутбука. Секреты передаются при запуске через переменные окружения, `.env` исключён из Git и Docker build context. Не удаляйте volume, если нужно сохранить модель.
