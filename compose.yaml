@@ -18,6 +18,21 @@ services:
       - s3-network
     restart: "no"
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      MODEL_PATH: /artifacts/model.pkl
+    volumes:
+      - model-artifacts:/artifacts:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      train:
+        condition: service_completed_successfully
+    restart: "no"
+
 volumes:
   model-artifacts:
 

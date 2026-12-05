@@ -1,0 +1,4 @@
+-r requirements.runtime.txt
+fastapi==0.128.2
+pydantic==2.13.5
+uvicorn==0.48.0
