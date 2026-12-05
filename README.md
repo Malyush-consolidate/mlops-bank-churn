@@ -1,2 +1,38 @@
-# mlops-bank-churn
-End-to-end MLOps project for bank customer churn prediction using Scikit-learn, S3, Docker and FastAPI.
+# Bank Customer Churn — MLOps
+
+Учебный проект бинарной классификации: предсказание оттока клиентов банка (`Exited`: 0 — остался, 1 — ушёл).
+
+## Данные
+
+Источник: [Microsoft Fabric — Bank customer churn CSV](https://synapseaisolutionsa.z13.web.core.windows.net/data/bankcustomerchurn/churn.csv).
+Используются 10 признаков; идентификаторы RowNumber, CustomerId и Surname не участвуют в обучении.
+Модель: Random Forest. Метрики: accuracy, precision, recall, F1, ROC-AUC.
+
+## Структура (этап обучения)
+
+- `notebooks/01_training.ipynb` — чтение из S3, подготовка, обучение, оценка.
+- `src/data.py` — загрузка и проверка данных из S3, выбор признаков.
+- `scripts/seed_s3.py` — первоначальная загрузка публичного CSV в S3.
+- `.env.example` — шаблон параметров S3 без реальных секретов.
+
+## Запуск (Python 3.12, PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+В `.env` замените оба `REPLACE_WITH_RANDOM_PASSWORD` одним случайным паролем (не менее 8 символов). Для собственного S3 укажите соответствующие endpoint, ключи, bucket и object key. Файл `.env` не коммитится.
+
+Для локального MinIO (Docker Desktop должен быть запущен):
+
+```powershell
+docker run -d --name mlops-minio --env-file .env -p 127.0.0.1:9100:9000 -p 127.0.0.1:9101:9001 -v mlops-s3-data:/data minio/minio:latest server /data --console-address ":9001"
+python scripts/seed_s3.py
+```
+
+Если контейнер уже существует, используйте `docker start mlops-minio` вместо повторного `docker run`; при смене учётных данных контейнер нужно пересоздать. Скрипт наполнения вызывается один раз для подготовки хранилища и заменяет объект по указанному ключу. Ноутбук читает данные непосредственно из S3 через boto3; локальный CSV не требуется.
+
+Откройте `notebooks/01_training.ipynb` в VS Code с расширениями Python и Jupyter, выберите ядро `.venv` и выполните Run All. Предобработка обучается только на train, оценка проводится на test (80/20, stratify, random_state=42).
