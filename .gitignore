@@ -228,3 +228,8 @@ artifacts/
 *.pkl
 
 .vscode/
+
+# Local model and experiment outputs
+*.pkl.tmp
+.env.*
+!.env.example
