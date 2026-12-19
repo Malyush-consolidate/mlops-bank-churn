@@ -1,3 +1,4 @@
 -r requirements.txt
 -r requirements.api.txt
 mlflow==3.18.2
+-r requirements.test.txt
