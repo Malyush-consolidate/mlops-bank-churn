@@ -1,7 +1,3 @@
-pandas
-numpy
-scikit-learn
-boto3
-python-dotenv
+-r requirements.runtime.txt
 ipykernel
 matplotlib

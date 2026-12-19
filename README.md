@@ -1,127 +1,84 @@
-# Bank Customer Churn — MLOps
+# Rental listing price — MLOps (ДЗ1)
 
-Учебный проект бинарной классификации: предсказание оттока клиентов банка (`Exited`: 0 — остался, 1 — ушёл).
+Задача регрессии: оценить стоимость объявления об аренде (`price`) по его характеристикам. Репозиторий сохранён от первой версии проекта; вместо старого банковского датасета используется официальный курс.
 
-## Данные
+## Данные и отсутствие утечки
 
-Источник: [Microsoft Fabric — Bank customer churn CSV](https://synapseaisolutionsa.z13.web.core.windows.net/data/bankcustomerchurn/churn.csv).
-Используются 10 признаков; идентификаторы RowNumber, CustomerId и Surname не участвуют в обучении.
-Модель: Random Forest. Метрики: accuracy, precision, recall, F1, ROC-AUC.
+Yandex Object Storage: bucket `mlops26-course-bucket`, key `prepared/listings.csv`, endpoint `https://storage.yandexcloud.net`, region `ru-central1`. По умолчанию CSV читается напрямую через boto3; скачивание вручную **не требуется**. Валюта в исходной схеме явно не указана, метрики выражены в единицах price.
 
-## Структура проекта
+Признаки: координаты, вместимость, количество комнат/кроватей/ванных, минимальный срок, район, тип объекта и комнаты. `listing_id`, `snapshot_date` не являются признаками; price — цель. Удаляем точные дубликаты; пропуски в численных признаках обрабатывает медианная импутация, категории — most frequent и OneHotEncoder. Преобразования обучаются на train.
 
-- `notebooks/01_training.ipynb` — чтение из S3, подготовка, обучение, оценка.
-- `notebooks/02_pipeline.ipynb` — обучение единого Pipeline, сохранение и проверка загрузки модели.
-- `src/pipeline.py` — фабрика Pipeline, метрики, сохранение и загрузка артефакта.
-- `src/data.py` — загрузка и проверка данных из S3, выбор признаков.
-- `scripts/seed_s3.py` — первоначальная загрузка публичного CSV в S3.
-- `.env.example` — шаблон параметров S3 без реальных секретов.
-- `src/train.py` — одноразовый batch-процесс обучения.
-- `src/api.py` — FastAPI, загрузка готового Pipeline и инференс.
-- `Dockerfile.train`, `Dockerfile.api` — отдельные образы обучения и API.
-- `compose.yaml` — порядок запуска и общий volume.
-- `requirements.runtime.txt`, `requirements.api.txt` — зависимости контейнеров.
-- `scripts/lock_runtime.py` — фиксация версий зависимостей обучения.
+Train — все даты до последнего снимка; test — только объявления последнего снимка с ID, отсутствовавшими в предыдущих снимках. Продолжающие публиковаться ID последнего снимка исключаются из test. В коде проверяются непересечение ID и строгий порядок дат. Такое разбиение работает и при появлении нового снимка. Модель — RandomForestRegressor (seed 42); оцениваются MAE, RMSE, R².
 
-## Запуск (Python 3.12, PowerShell)
+## Структура
+
+- `notebooks/01_training.ipynb` — загрузка, очистка, временное разбиение, обучение и оценка.
+- `notebooks/02_pipeline.ipynb` — sklearn Pipeline, pickle и доказательство совпадения предсказаний.
+- `src/data.py` — загрузка, очистка, разбиение.
+- `src/pipeline.py` — единый Pipeline и метрики.
+- `src/train.py` — batch-обучение; сохраняет Pipeline и два CSV для анализа.
+- `src/api.py` — FastAPI, загрузка готового Pipeline.
+- `Dockerfile.train`, `Dockerfile.api`, `compose.yaml` — два контейнера и общий volume.
+
+## Локальный запуск (Python 3.12, PowerShell)
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+python -m pip install -r requirements.txt -r requirements.api.txt
+# Если .env уже настроен, не перезаписывайте его.
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-В `.env` замените оба `REPLACE_WITH_RANDOM_PASSWORD` одним случайным паролем (не менее 8 символов). Для собственного S3 укажите соответствующие endpoint, ключи, bucket и object key. Файл `.env` не коммитится.
+Впишите действительные `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, проверьте параметры S3. Не коммитьте .env, CSV и модели. В локальном проекте .env применяется поверх старых переменных терминала; в контейнерах .env отсутствует, настройки передаются извне.
 
-Для локального MinIO (Docker Desktop должен быть запущен):
+Откройте оба ноутбука, выберите ядро .venv и выполните Run All. Каждый самостоятельно загружает S3 и обучает модель. Результаты, включённые в ноутбуки, воспроизводятся на предоставленной копии того же CSV. Для диагностики без сети можно **явно** указать локальную копию, не обязательную для проекта:
 
 ```powershell
-docker run -d --name mlops-minio --env-file .env -p 127.0.0.1:9100:9000 -p 127.0.0.1:9101:9001 -v mlops-s3-data:/data minio/minio:latest server /data --console-address ":9001"
-python scripts/seed_s3.py
+$env:LISTINGS_LOCAL_CSV = (Resolve-Path .\data\listings.csv).Path
+python -m src.train
+Remove-Item Env:LISTINGS_LOCAL_CSV
 ```
 
-Если контейнер уже существует, используйте `docker start mlops-minio` вместо повторного `docker run`; при смене учётных данных контейнер нужно пересоздать. Скрипт наполнения вызывается один раз для подготовки хранилища и заменяет объект по указанному ключу. Ноутбук читает данные непосредственно из S3 через boto3; локальный CSV не требуется.
-
-Откройте `notebooks/01_training.ipynb` в VS Code с расширениями Python и Jupyter, выберите ядро `.venv` и выполните Run All. Предобработка обучается только на train, оценка проводится на test (80/20, stratify, random_state=42).
-
-## Воспроизводимый Pipeline
-
-После настройки S3 откройте `notebooks/02_pipeline.ipynb`, выберите ядро `.venv` и выполните Run All. Ноутбук самостоятельно читает S3, обучает Pipeline только на train, оценивает test и записывает `artifacts/model.pkl` через pickle. После загрузки сравниваются предсказания и вероятности на всей тестовой выборке без повторного обучения. Артефакт исключён из Git; загружайте только доверенные файлы и используйте совместимые версии зависимостей.
-
-## Docker Batch
-
-После первоначальной настройки MinIO и наполнения S3 (см. выше) подключите существующий контейнер MinIO к выделенной Docker-сети. Эти команды выполняются один раз:
+Для основного S3-запуска без скачивания:
 
 ```powershell
-docker network create mlops-s3-network
-docker network connect mlops-s3-network mlops-minio
+python -m src.train
 ```
 
-Если сеть или подключение уже существуют, повторять соответствующую команду не нужно. Контейнеры общаются по адресу `http://mlops-minio:9000`, а локальные ноутбуки — по `http://localhost:9100`. Для внешнего S3 задайте `S3_DOCKER_ENDPOINT_URL` в `.env` (пустое значение для AWS S3), создайте указанную Docker-сеть; MinIO в этом случае не требуется. При использовании временных AWS credentials необходима также передача session token в окружение контейнера.
+Артефакты: `artifacts/model.pkl`, `artifacts/baseline_predictions.csv` (ранний снимок train, базовое распределение), `artifacts/new_predictions.csv` (test, новые ID). Не загружайте недоверенные pickle.
 
-`requirements.runtime.txt` содержит зафиксированные версии основных библиотек обучения и совместимых зависимостей. При обновлении окружения его можно пересоздать командой `python scripts/lock_runtime.py` из активного `.venv`; файл следует коммитить. Ноутбуки можно установить с теми же версиями: `python -m pip install -r requirements.runtime.txt -r requirements.txt`.
+## Docker Compose
 
-```powershell
-docker compose up --build train
-docker compose ps -a
-docker compose logs train
-docker compose run --rm --no-deps --entrypoint ls train -lh /artifacts/model.pkl
-```
-
-Сервис `train` выполняет `python -m src.train`: читает CSV непосредственно из S3, делит данные 80/20 со stratify, обучает Pipeline на train, печатает метрики test и сохраняет модель в named volume `model-artifacts`. Ожидается завершение `Exited (0)`. Ошибка чтения, обучения или сохранения приводит к ненулевому коду выхода. Файл модели в volume не равен локальному файлу `artifacts/model.pkl` из ноутбука. Секреты передаются при запуске через переменные окружения, `.env` исключён из Git и Docker build context. Не удаляйте volume, если нужно сохранить модель.
-
-
-## Docker API и полный цикл запуска (ДЗ1)
-
-После подготовки S3, `.env`, загрузки данных и подключения MinIO к сети по инструкции выше выполните из корня проекта:
+Docker Desktop должен быть запущен. MinIO и отдельная внешняя Docker-сеть больше не нужны. Секреты из .env передаются только train на этапе запуска; API только читает модель.
 
 ```powershell
 docker compose up --build
-```
-
-Compose запускает `train`; только после его успешного завершения (`depends_on: condition: service_completed_successfully`) запускается `api`. Оба сервиса используют named volume `model-artifacts`. API монтирует его только для чтения, загружает Pipeline один раз при старте и не обучает модель. AWS credentials передаются только сервису `train`. API доступен с локального компьютера по порту 8000.
-
-В другом терминале проверьте:
-
-```powershell
+# В другом терминале:
 docker compose ps -a
+docker compose logs train
 Invoke-RestMethod http://localhost:8000/health
 ```
 
-Ожидается `train: Exited (0)`, `api: Up`, ответ health `{"status":"ok"}`.
-Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs).
-
-### Пример POST /predict (PowerShell)
+Train должен завершиться с кодом 0, после чего API запускается через `depends_on: service_completed_successfully`. Общий named volume `model-artifacts` монтируется в /artifacts; API монтирует его read-only. Swagger: http://localhost:8000/docs.
 
 ```powershell
 $body = @{
-    CreditScore = 650
-    Geography = "France"
-    Gender = "Female"
-    Age = 42
-    Tenure = 5
-    Balance = 100000
-    NumOfProducts = 1
-    HasCrCard = 1
-    IsActiveMember = 0
-    EstimatedSalary = 80000
+    latitude = 51.51
+    longitude = -0.19
+    accommodates = 2
+    bathrooms = 1
+    bedrooms = 1
+    beds = 1
+    minimum_nights = 4
+    neighbourhood_cleansed = "Kensington and Chelsea"
+    property_type = "Entire rental unit"
+    room_type = "Entire home/apt"
 } | ConvertTo-Json
-
 Invoke-RestMethod -Uri http://localhost:8000/predict -Method Post -ContentType "application/json" -Body $body
 ```
 
-Ответ содержит `prediction` (0 — остался, 1 — ушёл) и `churn_probability` (оценка вероятности класса 1 от 0 до 1). Конкретные значения зависят от обученной модели. Некорректный JSON или отсутствующие обязательные признаки возвращают HTTP 422.
+Ответ: {"prediction": число} — прогноз price. Неправильный запрос получает 422. Модель загружается при старте, без обучения и без S3.
 
-### Проверка запуска без сохранённого артефакта
-
-Остановите только сервисы данного Compose-проекта и удалите его volume с моделью (при необходимости сначала сохраните модель):
-
-```powershell
-docker compose down --volumes
-docker compose up --build
-```
-
-Внешняя сеть `mlops-s3-network` и отдельно запущенный MinIO с датасетом не удаляются этой командой. Для обычной остановки с сохранением модели используйте `docker compose down`.
-
-При использовании приватного GitHub-репозитория предоставьте проверяющему доступ. Не публикуйте `.env`, ключи S3 и обученные артефакты. На новом компьютере создайте собственный `.env` по `.env.example` и повторите подготовку S3 по инструкции выше.
+Обычная остановка: `docker compose down`. Для проверки чистого запуска с заменой локального Docker-артефакта можно удалить volume: `docker compose down --volumes` (это удаляет прежнюю модель) и запустить Compose снова.
