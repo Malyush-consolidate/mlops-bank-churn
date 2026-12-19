@@ -82,3 +82,13 @@ Invoke-RestMethod -Uri http://localhost:8000/predict -Method Post -ContentType "
 Ответ: {"prediction": число} — прогноз price. Неправильный запрос получает 422. Модель загружается при старте, без обучения и без S3.
 
 Обычная остановка: `docker compose down`. Для проверки чистого запуска с заменой локального Docker-артефакта можно удалить volume: `docker compose down --volumes` (это удаляет прежнюю модель) и запустить Compose снова.
+
+## ДЗ2 — MLflow
+
+```powershell
+python -m pip install -r requirements.hw2.txt
+```
+
+Откройте `notebooks/03_mlflow.ipynb` и выполните Run All в .venv. Два запуска с разными параметрами Random Forest используют то же временное разбиение. В локальной SQLite базе `artifacts/mlflow/tracking.db` сохраняются гиперпараметры, MAE, RMSE, R², а в хранилище артефактов — model/model.pkl каждого запуска. В ноутбуке показаны результаты mlflow.search_runs() именно текущих запусков. UI и сервер не требуются. Локальные артефакты исключены из Git.
+
+Сравнение на test — отчёт об эксперименте, не процедура выбора параметров для production. Для настройки качества необходима отдельная validation выборка.
